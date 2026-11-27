@@ -11862,11 +11862,20 @@ pub fn print(self: *Builder, w: *Writer) (Writer.Error || Allocator.Error)!void 
                 },
                 .subroutine_type => {
                     const extra = self.metadataExtraData(Metadata.SubroutineType, metadata_item.data);
-                    try metadata_formatter.specialized(.@"!", .DISubroutineType, .{
-                        .flags = null,
-                        .cc = null,
-                        .types = extra.types_tuple,
-                    }, w);
+                    // LLParser requires types, so a missing tuple prints as null.
+                    if (extra.types_tuple.unwrap()) |types_tuple| {
+                        try metadata_formatter.specialized(.@"!", .DISubroutineType, .{
+                            .flags = null,
+                            .cc = null,
+                            .types = types_tuple,
+                        }, w);
+                    } else {
+                        try metadata_formatter.specialized(.@"!", .DISubroutineType, .{
+                            .flags = null,
+                            .cc = null,
+                            .types = "null",
+                        }, w);
+                    }
                 },
                 .enumerator_unsigned,
                 .enumerator_signed_positive,
@@ -16682,3 +16691,18 @@ const FormatFlags = struct {
         return !f.comma and !f.space and f.percent;
     }
 };
+
+test "DISubroutineType without a types tuple prints types: null" {
+    var builder = try Builder.init(.{ .allocator = std.testing.allocator, .strip = false });
+    defer builder.deinit();
+
+    const subroutine_type = try builder.debugSubroutineType(null);
+    try builder.addNamedMetadata(try builder.string("test"), &.{subroutine_type});
+
+    var output: std.Io.Writer.Allocating = .init(std.testing.allocator);
+    defer output.deinit();
+    try builder.print(&output.writer);
+
+    // LLParser rejects a DISubroutineType without `types`.
+    try std.testing.expectStringEndsWith(output.written(), "!0 = !DISubroutineType(types: null)\n");
+}
